@@ -15,6 +15,7 @@ Addresses, network names and label codes in these pictures are placeholders.
 - [What you get](#what-you-get)
 - [Hardware](#hardware)
 - [Build and flash](#build-and-flash)
+  - [Updating over Wi-Fi](#updating-over-wi-fi)
 - [First-time setup](#first-time-setup)
 - [How it behaves day to day](#how-it-behaves-day-to-day)
 - [Project layout](#project-layout)
@@ -64,7 +65,7 @@ From top to bottom:
 - **E-ink labels.** One card per label, described below.
 - **Property & system.** Find your address by postcode; shows the saved address and the time of the next check.
 - **Council API response.** The council's raw answer, for debugging.
-- **Footer.** When the firmware was built, and links to the **Onboard screen** preview and **Update firmware** (see [Known issues](#known-issues-and-limits)).
+- **Footer.** When the firmware was built, and links to the **Onboard screen** preview and **Update firmware** (see [Updating over Wi-Fi](#updating-over-wi-fi)).
 
 A Light / Auto / Dark switch sits at the top right.
 
@@ -81,7 +82,7 @@ Each card shows:
 - **Last written frame:** a drawing of what the label shows. It is redrawn in the browser from the current schedule, not read back from the label. In the picture above both labels are set to 180°, so their frames appear upside down.
 - **Name:** call the label something you will recognise, such as "Kitchen".
 - **Orientation:** 0° or 180°.
-- **Send to label:** push a frame now. You can preview a real upcoming collection, preview each state (collection day, the day before, two days before, further away), or send a diagnostic (test pattern, hello screen, no-Wi-Fi screen, API-error screen).
+- **Send to label:** push a frame now. **Bin schedule** redraws the current schedule. You can also preview a real upcoming collection, preview each state (collection day, the day before, two days before, further away), or send a diagnostic (test pattern, hello screen, no-Wi-Fi screen, API-error screen).
 - **Remove.**
 
 ### 3. The screen on the ESP32
@@ -183,6 +184,16 @@ pio device monitor
 
 Everything the page needs, including its font, is in `data/`; there is no separate build step for it.
 
+### Updating over Wi-Fi
+
+Once the device is running you can replace its firmware without the USB cable:
+
+1. Run `pio run`. The new firmware is at `.pio/build/waveshare-esp32c6-lcd/firmware.bin`.
+2. Open the web page, follow **Update firmware** in the footer, choose that file and press **Update Firmware**.
+3. The upload takes about a minute. The device then restarts by itself.
+
+If the upload fails or is interrupted, the device keeps running the firmware it had. This updates the firmware only: changes to the web page in `data/` still need `pio run -t uploadfs` over USB.
+
 ## First-time setup
 
 1. **Power the board.** With no Wi-Fi saved, it starts its own network called `Rubbish` followed by a number, for example `Rubbish48213`. The password is the same as the network name. Both are on the board's screen, with a QR code.
@@ -242,7 +253,8 @@ The web page uses these; they are handy for scripting or debugging. There is no 
 | `POST /api/devices` | Pair a label (form field `mac`) |
 | `DELETE /api/devices?mac=` | Remove a label |
 | `POST /api/device/config` | Rename or rotate a label (JSON `mac`, `name`, `rotate`) |
-| `POST /api/test` | Send a frame to a label (form fields `mac`, `type`). Types: `pattern`, `hello`, `wifi`, `api`, `day0`, `day1`, `day2`, `day5`, `date:dd/mm/yyyy` |
+| `POST /api/test` | Send a frame to a label (form fields `mac`, `type`). Types: `schedule`, `pattern`, `hello`, `wifi`, `api`, `day0`, `day1`, `day2`, `day5`, `date:dd/mm/yyyy` |
+| `POST /api/update` | Upload new firmware (multipart file field `update`). The device restarts when it succeeds |
 | `GET /api/version` | When the firmware was built |
 
 ## Troubleshooting
@@ -260,10 +272,8 @@ The web page uses these; they are handy for scripting or debugging. There is no 
 
 ## Known issues and limits
 
-- **Firmware update page does not work.** `/update` uploads to an address the firmware does not handle. Update over USB with `pio run -t upload`.
-- **"Bin schedule" in Send to label sends the test pattern,** not the schedule. To redraw a label, use one of the preview options or change its orientation.
 - **Barcode scanning needs HTTPS,** and the device serves plain HTTP, so the **Scan barcode** button is normally unavailable. Type the code instead.
 - **One council.** Ealing only, for now.
-- **No sign-in.** Anyone on your Wi-Fi can open the web page and change settings.
+- **No sign-in.** Anyone on your Wi-Fi can open the web page, change settings and upload firmware.
 - **Plain HTTP,** and the device does not verify the council's certificate. Keep it on a network you trust.
 - **UK time zone** is fixed in the firmware.
