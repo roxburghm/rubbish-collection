@@ -3,6 +3,28 @@
 #include <Update.h>
 #include <WiFi.h>
 
+namespace {
+// Firmware upload state. One upload at a time; the async server calls the
+// chunk handler and the completion handler on the same task.
+bool otaStarted = false;
+String otaError = "";
+
+void otaFail(const char *stage) {
+  otaError = String(stage) + ": " + Update.errorString();
+  Serial.println("OTA " + otaError);
+}
+
+// Restart from its own task so the HTTP response has time to leave first.
+void restartSoon() {
+  xTaskCreate(
+      [](void *) {
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        ESP.restart();
+      },
+      "Restart", 2048, NULL, 1, NULL);
+}
+} // namespace
+
 WebServerHandler::WebServerHandler(ConfigManager *config,
                                    ZhsunycoMaster *bleCaller,
                                    SchedulingManager *scheduler,
@@ -12,7 +34,7 @@ WebServerHandler::WebServerHandler(ConfigManager *config,
 
 void WebServerHandler::begin() {
   if (!LittleFS.begin(true)) {
-    Serial.println("An Error has occurred while mounting SPIFFS");
+    Serial.println("An error occurred while mounting LittleFS");
     return;
   }
 
@@ -228,6 +250,62 @@ void WebServerHandler::_setupRoutes() {
       request->send(400, "text/plain", "Missing mac");
     }
   });
+
+  // API: Firmware update. update.html posts firmware.bin here as multipart
+  // form data. The image is written to the spare app partition as it arrives
+  // and only becomes the boot image if the whole upload verifies, so a failed
+  // or interrupted upload leaves the running firmware in place.
+  _server.on(
+      "/api/update", HTTP_POST,
+      [](AsyncWebServerRequest *request) {
+        bool ok = otaStarted && otaError.length() == 0 && !Update.hasError();
+        otaStarted = false;
+
+        if (!ok) {
+          String why = otaError.length() ? otaError : String("No firmware file received");
+          Update.abort();
+          request->send(500, "text/plain", "Update failed. " + why +
+                                               "\nThe device is still running its previous firmware.");
+          return;
+        }
+
+        Serial.println("OTA complete, restarting");
+        AsyncWebServerResponse *res = request->beginResponse(
+            200, "text/html",
+            "<!DOCTYPE html><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            "<meta http-equiv=\"refresh\" content=\"20;url=/\">"
+            "<title>Firmware updated</title>"
+            "<body style=\"font-family:system-ui,sans-serif;margin:3rem auto;max-width:28rem;padding:0 1rem\">"
+            "<h2>Firmware updated</h2>"
+            "<p>The device is restarting. This page returns to the console in 20 seconds.</p>");
+        res->addHeader("Connection", "close");
+        request->send(res);
+        restartSoon();
+      },
+      [](AsyncWebServerRequest *request, const String &filename, size_t index,
+         uint8_t *data, size_t len, bool final) {
+        if (index == 0) {
+          Serial.printf("OTA start: %s\n", filename.c_str());
+          otaStarted = true;
+          otaError = "";
+          if (Update.isRunning()) Update.abort();
+          if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) otaFail("begin");
+        }
+        if (otaError.length()) return; // already failed; drain the upload
+
+        if (len && Update.write(data, len) != len) {
+          otaFail("write");
+          return;
+        }
+        if (final) {
+          if (Update.end(true)) {
+            Serial.printf("OTA received %u bytes\n", (unsigned)(index + len));
+          } else {
+            otaFail("verify");
+          }
+        }
+      });
 
   // API: Schedule Data
   _server.on("/api/schedule", HTTP_GET, [this](AsyncWebServerRequest *request) {
