@@ -1220,6 +1220,26 @@ void SchedulingManager::_sendTestPattern(String mac, String type) {
   // own sprite plus two full-size buffers (~114KB); holding a 37KB sprite of
   // our own across that call was enough to push it into OOM, so the frame
   // silently never reached the tag.
+  // "schedule": the real current frame, exactly as a scheduled write would
+  // draw it, but sent even when the pixels match what the tag last accepted.
+  // Someone pressing Send wants the label redrawn, so clear the remembered
+  // hash rather than let the unchanged-frame check swallow the request.
+  if (type == "schedule") {
+    JsonDocument dataCopy;
+    SystemErrorState err;
+    xSemaphoreTake(_mutex, portMAX_DELAY);
+    dataCopy = _lastData;
+    err = _currentErrorState;
+    _deviceStatuses[mac].lastDataHash = "";
+    xSemaphoreGive(_mutex);
+
+    if (dataCopy.isNull()) {
+      Serial.printf("Schedule send for %s skipped: no schedule yet\n", mac.c_str());
+      return;
+    }
+    _generateAndSendImage(dataCopy, mac, err);
+    return;
+  }
   if (type == "wifi") {
     _generateAndSendImage(_lastData, mac, SystemErrorState::NO_WIFI);
     return;

@@ -1071,7 +1071,7 @@ async function saveAddress() {
     } catch (e) {
         say('config-toast', 'Could not save the property.', true);
     } finally {
-        setLoading(btn, false, 'Save property');
+        setLoading(btn, false, 'Save');
     }
 }
 
